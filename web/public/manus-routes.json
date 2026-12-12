@@ -1,0 +1,1 @@
+{"routes":[{"path":"/login","title":"Sign in · MediTech"},{"path":"/workspace","title":"Workspace · MediTech"},{"path":"/patients/:patientId","title":"Patient chart · MediTech"},{"path":"/admin/organizations","title":"Organizations · MediTech"},{"path":"/admin/audit","title":"Audit events · MediTech"}]}

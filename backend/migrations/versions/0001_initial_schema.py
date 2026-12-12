@@ -187,6 +187,7 @@ def upgrade():
                     sa.Column("id", UUID, primary_key=True, nullable=False),
                     sa.Column("patient_id", UUID, sa.ForeignKey("patients.id"), nullable=False),
                     sa.Column("result_id", UUID, sa.ForeignKey("lab_results.id")),
+                    sa.Column("file_id", UUID, sa.ForeignKey("result_files.id")),
                     sa.Column("provider", sa.String(100), nullable=False),
                     sa.Column("model", sa.String(100), nullable=False),
                     sa.Column("summary_text", sa.Text(), nullable=False),

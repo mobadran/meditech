@@ -19,7 +19,9 @@ def client():
     if "test" not in url.rsplit("/", 1)[-1].lower():
         pytest.fail("Refusing to reset a database whose name does not include 'test'")
     engine = create_engine(url, pool_pre_ping=True)
+    previous_ai_provider = get_settings().ai_provider
     get_settings().app_env = "development"
+    get_settings().ai_provider = "mock"
     get_settings().admin_bootstrap_token = "test-bootstrap-token"
     get_settings().session_token_pepper = "integration-test-pepper"
     Base.metadata.drop_all(engine)
@@ -37,6 +39,7 @@ def client():
     with TestClient(app) as test_client:
         yield test_client
     app.dependency_overrides.clear()
+    get_settings().ai_provider = previous_ai_provider
     get_settings().admin_bootstrap_token = ""
     get_settings().session_token_pepper = ""
     Base.metadata.drop_all(engine)

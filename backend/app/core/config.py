@@ -21,10 +21,14 @@ class Settings(BaseSettings):
     r2_region: str = "auto"
     r2_endpoint_url: str = ""
     max_upload_bytes: int = 104857600
-    ai_provider: str = "mock"
-    ai_model: str = "mock-development"
+    ai_provider: str = "groq"
+    ai_model: str = "openai/gpt-oss-20b"
     ai_api_key: str = ""
     ai_base_url: str = ""
+    hf_token: str = ""
+    hf_model: str = "openai/gpt-oss-20b"
+    groq_api_key: str = ""
+    groq_model: str = "openai/gpt-oss-20b"
 
     @property
     def cors_origin_list(self) -> list[str]:

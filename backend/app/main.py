@@ -313,6 +313,54 @@ def temporary_patient(body: TemporaryPatient, actor: dict = Depends(require(Acco
     return {"id": str(patient.id), "full_name": patient.full_name, "account_status": "temporary"}
 
 
+@app.get(f"{api}/organizations/dashboard")
+def organization_dashboard(actor: dict = Depends(require(AccountType.organization)), db: Session = Depends(get_db)):
+    grants = db.scalars(
+        select(organization_access)
+        .where(organization_access.organization_id == actor["id"], organization_access.revoked_at.is_(None))
+        .order_by(organization_access.granted_at.desc())
+        .limit(50)
+    ).all()
+    patient_ids = [g.patient_id for g in grants]
+    recent_patients = []
+    results_count = 0
+    files_count = 0
+    if patient_ids:
+        patient_rows = {p.id: p for p in db.scalars(select(patients).where(patients.id.in_(patient_ids))).all()}
+        account_rows = {a.patient_id: a for a in db.scalars(select(patient_accounts).where(patient_accounts.patient_id.in_(patient_ids))).all()}
+        for g in grants:
+            p = patient_rows.get(g.patient_id)
+            if not p:
+                continue
+            acc = account_rows.get(g.patient_id)
+            is_temp = not (acc and acc.claimed_at)
+            recent_patients.append({
+                "id": str(p.id),
+                "patient_id": str(p.id),
+                "full_name": p.full_name,
+                "national_id": p.national_id,
+                "is_temporary": is_temp,
+                "status": "temporary" if is_temp else "authorized",
+                "level": g.level.value,
+                "updated_at": g.granted_at,
+            })
+        results_count = db.scalars(
+            select(lab_results.id).where(lab_results.patient_id.in_(patient_ids), lab_results.deleted_at.is_(None))
+        ).all().__len__()
+        files_count = db.scalars(
+            select(result_files.id).where(result_files.patient_id.in_(patient_ids), result_files.deleted_at.is_(None))
+        ).all().__len__()
+    return {
+        "recent_patients": recent_patients,
+        "metrics": {
+            "recent_patient_records": len(recent_patients),
+            "results_on_file": results_count,
+            "documents_on_file": files_count,
+        },
+        "updated_at": datetime.now(timezone.utc),
+    }
+
+
 @app.get(f"{api}/organizations/patients/search")
 def find_patient(national_id: str, actor: dict = Depends(require(AccountType.organization)), db: Session = Depends(get_db)):
     row = db.scalar(select(patients).where(patients.national_id == national_id.strip()))
@@ -543,21 +591,51 @@ def create_result(patient_id: UUID, body: ResultCreate, actor: dict = Depends(re
 @app.get(f"{api}/patients/{{patient_id}}/history")
 def patient_history(patient_id: UUID, actor: dict = Depends(current_actor), db: Session = Depends(get_db),
                     limit: int = Query(100, ge=1, le=200)):
+    grant = None
     if actor["type"] == "patient":
         if actor["id"] != patient_id:
             raise HTTPException(404, "Patient not found")
     elif actor["type"] == "organization":
-        ensure_access(db, actor["id"], patient_id)
+        grant = ensure_access(db, actor["id"], patient_id)
     else:
         raise HTTPException(403, "Insufficient role")
-    result = {}
+    patient_row = db.get(patients, patient_id)
+    if patient_row is None:
+        raise HTTPException(404, "Patient not found")
+    account_row = db.get(patient_accounts, patient_id)
+    is_temp = not (account_row and account_row.claimed_at)
+    result = {
+        "patient": {
+            "id": str(patient_row.id),
+            "patient_id": str(patient_row.id),
+            "full_name": patient_row.full_name,
+            "national_id": patient_row.national_id,
+            "is_temporary": is_temp,
+            "account_status": "temporary" if is_temp else "claimed",
+            "access_status": "authorized" if grant else "self",
+            "access_level": grant.level.value if grant else "read",
+        }
+    }
     for name, model in (("visits", visits), ("diagnoses", diagnoses), ("medications", medications),
                         ("allergies", patient_allergies), ("conditions", patient_conditions), ("results", lab_results)):
         rows = db.scalars(select(model).where(model.patient_id == patient_id, model.deleted_at.is_(None)).order_by(model.created_at.desc()).limit(limit)).all()
         result[name] = [{c.name: (str(getattr(row, c.name)) if isinstance(getattr(row, c.name), UUID) else getattr(row, c.name))
                          for c in model.__table__.columns} for row in rows]
-    result["summaries"] = [{"id": str(r.id), "summary_text": r.summary_text, "created_at": r.created_at}
-                            for r in db.scalars(select(ai_summaries).where(ai_summaries.patient_id == patient_id).order_by(ai_summaries.created_at.desc()).limit(limit)).all()]
+    result["summaries"] = [{"id": str(r.id), "result_id": str(r.result_id) if r.result_id else None,
+                            "file_id": str(r.file_id) if r.file_id else None,
+                            "summary_text": r.summary_text, "created_at": r.created_at}
+                           for r in db.scalars(select(ai_summaries).where(ai_summaries.patient_id == patient_id).order_by(ai_summaries.created_at.desc()).limit(limit)).all()]
+    org_ids = {
+        row["organization_id"]
+        for key in ("visits", "diagnoses", "medications", "allergies", "conditions", "results")
+        for row in result.get(key, [])
+        if row.get("organization_id")
+    }
+    if org_ids:
+        orgs = db.scalars(select(organizations).where(organizations.id.in_(org_ids))).all()
+        result["organization_names"] = {str(o.id): o.name for o in orgs}
+    else:
+        result["organization_names"] = {}
     return result
 
 
@@ -840,12 +918,26 @@ def send_message(conversation_id: UUID, body: ChatMessage, request: Request,
         for row in rows:
             context_parts.append("; ".join(f"{field}={getattr(row, field)}" for field in fields
                                             if getattr(row, field) is not None))
-    context = deidentify("\n".join(context_parts)[:20000],
-                         [patient.national_id, patient.full_name or "", patient.phone or "",
-                          patient.email or "", patient.address or ""])
-    question = deidentify(body.content, [patient.national_id, patient.full_name or "", patient.phone or "", patient.email or ""])
+    identifiers = [patient.national_id, patient.full_name or "", patient.phone or "",
+                   patient.email or "", patient.address or ""]
+    context = deidentify("\n".join(context_parts)[:20000], identifiers)
+    question = deidentify(body.content, identifiers)
+    prior_rows = db.scalars(
+        select(ai_messages)
+        .where(ai_messages.conversation_id == conversation_id)
+        .order_by(ai_messages.created_at.desc())
+        .limit(20)
+    ).all()
+    history = [
+        {
+            "role": m.role,
+            "content": deidentify(m.content, identifiers) if m.role == "user" else m.content,
+        }
+        for m in reversed(prior_rows)
+        if m.role in {"user", "assistant"}
+    ]
     try:
-        result = get_provider().answer(context, question)
+        result = get_provider().answer(context, question, history=history)
     except RuntimeError as exc:
         raise HTTPException(503, str(exc)) from exc
     user_row = ai_messages(conversation_id=conversation_id, role="user", content=body.content)

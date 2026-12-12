@@ -8,4 +8,8 @@ coverage.xml
 htmlcov/
 dist/
 build/
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+.kotlin/
 
