@@ -222,7 +222,7 @@ Future<void> showServerUrlDialog(BuildContext context) async {
       title: const Text('Backend server URL'),
       content: TextField(
         controller: ctrl,
-        decoration: const InputDecoration(hintText: 'http://192.168.1.11:8000/api/v1'),
+        decoration: const InputDecoration(hintText: 'https://meditech-xnsy.onrender.com/api/v1'),
       ),
       actions: [
         TextButton(onPressed: () => Navigator.pop(c), child: const Text('Cancel')),

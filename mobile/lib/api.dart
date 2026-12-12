@@ -4,7 +4,7 @@ import 'dart:typed_data';
 
 const String defaultApiBaseUrl = String.fromEnvironment(
   'API_BASE_URL',
-  defaultValue: 'http://192.168.1.11:8000/api/v1',
+  defaultValue: 'https://meditech-xnsy.onrender.com/api/v1',
 );
 
 class ApiException implements Exception {
