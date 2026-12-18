@@ -1,5 +1,6 @@
 .env
 .venv/
+node_modules/
 __pycache__/
 .pytest_cache/
 .ruff_cache/
@@ -12,4 +13,3 @@ build/
 .flutter-plugins
 .flutter-plugins-dependencies
 .kotlin/
-

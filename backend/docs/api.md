@@ -1,6 +1,6 @@
 # MediTech REST API
 
-This reference describes the routes currently implemented by the backend. The API prefix is `/api/v1`; FastAPI also serves interactive OpenAPI documentation at `/docs` and the schema at `/api/v1/openapi.json`.
+This reference describes the routes currently implemented by the Node.js (Express) backend. The API prefix is `/api/v1`, with OpenAPI metadata served at `/api/v1/openapi.json`.
 
 ## Authentication and request conventions
 
@@ -44,7 +44,7 @@ Organizations can read all active records and summaries for a patient they are a
 | Method and route | Auth | Description and body | Success |
 |---|---|---|---|
 | `GET /health` | None | Checks the API and PostgreSQL connection. | `200 {"status":"ok","database":"connected"}`; `503` if PostgreSQL is unavailable. |
-| `POST /auth/admin/bootstrap` | None; development only | One-time initial admin creation. Header `X-Bootstrap-Token`; body `{ "username", "password" }`. Requires configured `ADMIN_BOOTSTRAP_TOKEN`. | `201 {"id","username"}`. In deployed environments use `python -m app.bootstrap_admin` from a trusted shell. |
+| `POST /auth/admin/bootstrap` | None; development only | One-time initial admin creation. Header `X-Bootstrap-Token`; body `{ "username", "password" }`. Requires configured `ADMIN_BOOTSTRAP_TOKEN`. | `201 {"id","username"}`. In deployed environments use `npm run bootstrap-admin` from `backend/` in a trusted shell. |
 | `POST /auth/admin/login` | None | Body `{ "username", "password" }`. | `200` with bearer token and admin subject fields. |
 | `POST /auth/organizations/login` | None | Body `{ "username", "password" }`. Rejects inactive organizations. | `200` with organization subject fields; session and CSRF cookies are set. |
 | `POST /auth/patients/register` | None | Body `{ "national_id", "username", "password", "full_name?" }`. Creates a patient or claims an unclaimed temporary identity. | `201` with patient bearer token. Duplicate/claimed identity or username: `409`. |
@@ -148,7 +148,7 @@ Chatbot conversations/messages are isolated to patient routes and never exposed 
 
 ## Error responses
 
-Errors use FastAPI’s JSON format, normally `{ "detail": "..." }`.
+Errors use a consistent JSON format, normally `{ "detail": "..." }`.
 
 | Status | Meaning |
 |---|---|
@@ -163,4 +163,4 @@ Errors use FastAPI’s JSON format, normally `{ "detail": "..." }`.
 
 ## OpenAPI
 
-Run the backend and open `http://127.0.0.1:8000/docs`. The generated OpenAPI JSON is at `/api/v1/openapi.json`. Authentication dependencies and request schemas are reflected there; workflow rules and organization ownership rules are described in this reference and enforced by the backend.
+Run the backend (`npm run dev` from `backend/`). Basic OpenAPI metadata is available at `/api/v1/openapi.json`; workflow rules and organization ownership rules are described in this reference and enforced by the backend.
