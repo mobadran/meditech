@@ -169,17 +169,18 @@ export function createApp({
     const token = await newSession(client, kind, subjectId, settings);
     const csrf = randomToken(24);
     const maxAge = 7 * 86400 * 1000;
+    const sameSite = settings.cookieSecure ? 'none' : 'lax';
     res.cookie('meditech_session', token, {
       httpOnly: true,
       secure: settings.cookieSecure,
-      sameSite: 'lax',
+      sameSite,
       maxAge,
       path: '/',
     });
     res.cookie('meditech_csrf', csrf, {
       httpOnly: false,
       secure: settings.cookieSecure,
-      sameSite: 'lax',
+      sameSite,
       maxAge,
       path: '/',
     });
