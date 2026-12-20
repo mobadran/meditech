@@ -1,9 +1,12 @@
 export type AuthSnapshot = {
   token?: string;
+  csrfToken?: string;
   mode: 'organization' | 'admin' | 'demo';
 };
 
 let authSnapshot: AuthSnapshot | null = null;
+let csrfToken: string | null = null;
+let csrfRefreshPromise: Promise<string | null> | null = null;
 export type ApiConnectivity = 'unknown' | 'reachable' | 'unreachable';
 let apiConnectivity: ApiConnectivity = 'unknown';
 
@@ -16,8 +19,18 @@ function reportApiConnectivity(status: ApiConnectivity) {
   }
 }
 
+export function setCsrfToken(token: string | null) {
+  csrfToken = token?.trim() || null;
+}
+
 export function configureApiAuth(snapshot: AuthSnapshot | null) {
   authSnapshot = snapshot;
+  if (!snapshot || snapshot.mode === 'demo') {
+    csrfToken = null;
+    csrfRefreshPromise = null;
+  } else if (snapshot.csrfToken) {
+    csrfToken = snapshot.csrfToken.trim() || null;
+  }
 }
 
 export class ApiError extends Error {
@@ -41,6 +54,21 @@ function readCookie(name: string) {
   return document.cookie.split('; ').find((part) => part.startsWith(`${name}=`))?.split('=').slice(1).join('=');
 }
 
+function readCsrfCookie(): string | null {
+  if (typeof document === 'undefined') return null;
+  const raw = readCookie('meditech_csrf');
+  if (!raw) return null;
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
+}
+
+function isAuthEntryPath(normalizedPath: string) {
+  return normalizedPath.startsWith('/auth/') && !normalizedPath.endsWith('/logout');
+}
+
 function messageFromDetail(detail: unknown, status: number) {
   if (typeof detail === 'string') return detail;
   if (Array.isArray(detail)) return detail.map((item) => typeof item === 'object' && item && 'msg' in item ? String(item.msg) : String(item)).join(' · ');
@@ -62,17 +90,60 @@ function messageFromDetail(detail: unknown, status: number) {
 const apiBase = (import.meta.env.VITE_API_BASE_URL || '/api/v1').replace(/\/$/, '');
 const mutating = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 
-export async function apiRequest<T>(path: string, options: RequestInit = {}): Promise<T> {
+function fetchCsrfFromSession(): Promise<string | null> {
+  if (csrfRefreshPromise) return csrfRefreshPromise;
+  const headers = new Headers({ Accept: 'application/json' });
+  if (authSnapshot?.token) headers.set('Authorization', `Bearer ${authSnapshot.token}`);
+  csrfRefreshPromise = (async () => {
+    try {
+      const response = await fetch(`${apiBase}/auth/me`, {
+        method: 'GET',
+        headers,
+        credentials: 'include',
+        cache: 'no-store',
+      });
+      reportApiConnectivity('reachable');
+      if (response.status === 401 && authSnapshot) {
+        window.dispatchEvent(new Event('meditech:unauthorized'));
+        return null;
+      }
+      if (!response.ok) return null;
+      const body = await response.json().catch(() => null);
+      const token = body && typeof body === 'object' && 'csrf_token' in body
+        ? String((body as { csrf_token?: unknown }).csrf_token ?? '').trim()
+        : '';
+      if (!token) return null;
+      csrfToken = token;
+      return token;
+    } catch {
+      reportApiConnectivity('unreachable');
+      return null;
+    } finally {
+      csrfRefreshPromise = null;
+    }
+  })();
+  return csrfRefreshPromise;
+}
+
+async function executeApiRequest<T>(path: string, options: RequestInit = {}, csrfOverride?: string): Promise<T> {
   const method = (options.method || 'GET').toUpperCase();
+  const normalizedPath = path.startsWith('/') ? path : `/${path}`;
   const headers = new Headers(options.headers);
   headers.set('Accept', 'application/json');
   if (options.body && !(options.body instanceof FormData) && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
   if (authSnapshot?.token) headers.set('Authorization', `Bearer ${authSnapshot.token}`);
-  if (mutating.has(method)) {
-    const csrf = readCookie('meditech_csrf');
-    if (csrf) headers.set('X-CSRF-Token', decodeURIComponent(csrf));
+  const shouldSendCsrf = mutating.has(method) && !isAuthEntryPath(normalizedPath);
+  let sentCsrf: string | null = null;
+  if (shouldSendCsrf) {
+    let csrf = csrfOverride ?? readCsrfCookie() ?? csrfToken;
+    if (!csrf && authSnapshot && !authSnapshot.token && authSnapshot.mode !== 'demo') {
+      csrf = await fetchCsrfFromSession();
+    }
+    if (csrf) {
+      sentCsrf = csrf;
+      headers.set('X-CSRF-Token', csrf);
+    }
   }
-  const normalizedPath = path.startsWith('/') ? path : `/${path}`;
   let response: Response;
   try {
     response = await fetch(`${apiBase}${normalizedPath}`, { ...options, method, headers, credentials: 'include' });
@@ -86,12 +157,29 @@ export async function apiRequest<T>(path: string, options: RequestInit = {}): Pr
     let body: unknown = null;
     try { body = await response.json(); } catch { body = await response.text().catch(() => ''); }
     const detail = body && typeof body === 'object' && 'detail' in body ? (body as { detail: unknown }).detail : body;
+    if (
+      !csrfOverride
+      && response.status === 403
+      && detail === 'CSRF validation failed'
+      && shouldSendCsrf
+      && !authSnapshot?.token
+      && authSnapshot?.mode !== 'demo'
+    ) {
+      const refreshed = await fetchCsrfFromSession();
+      if (refreshed && refreshed !== sentCsrf) {
+        return executeApiRequest<T>(path, options, refreshed);
+      }
+    }
     throw new ApiError(response.status, detail, messageFromDetail(detail, response.status));
   }
   if (response.status === 204) return undefined as T;
   const contentType = response.headers.get('content-type') || '';
   if (contentType.includes('application/json')) return response.json() as Promise<T>;
   return response as T;
+}
+
+export async function apiRequest<T>(path: string, options: RequestInit = {}): Promise<T> {
+  return executeApiRequest<T>(path, options);
 }
 
 export function jsonBody(value: unknown) { return JSON.stringify(value); }

@@ -165,34 +165,31 @@ export function createApp({
     return next();
   });
 
+  function cookieOptions(settings, { httpOnly }) {
+    return {
+      httpOnly,
+      secure: settings.cookieSecure,
+      sameSite: settings.cookieSecure ? 'none' : 'lax',
+      maxAge: 7 * 86400 * 1000,
+      path: '/',
+    };
+  }
+
   async function issueSession(client, kind, subjectId, res, settings) {
     const token = await newSession(client, kind, subjectId, settings);
     const csrf = randomToken(24);
-    const maxAge = 7 * 86400 * 1000;
-    const sameSite = settings.cookieSecure ? 'none' : 'lax';
-    res.cookie('meditech_session', token, {
-      httpOnly: true,
-      secure: settings.cookieSecure,
-      sameSite,
-      maxAge,
-      path: '/',
-    });
-    res.cookie('meditech_csrf', csrf, {
-      httpOnly: false,
-      secure: settings.cookieSecure,
-      sameSite,
-      maxAge,
-      path: '/',
-    });
-    return token;
+    res.cookie('meditech_session', token, cookieOptions(settings, { httpOnly: true }));
+    res.cookie('meditech_csrf', csrf, cookieOptions(settings, { httpOnly: false }));
+    return { token, csrf };
   }
 
   async function buildLoginResponse(client, kind, subjectId, res, label, settings, { exposeBearer = true } = {}) {
-    const token = await issueSession(client, kind, subjectId, res, settings);
+    const { token, csrf } = await issueSession(client, kind, subjectId, res, settings);
     const payload = {
       subject_type: kind,
       subject_id: String(subjectId),
       label,
+      csrf_token: csrf,
     };
     if (exposeBearer) {
       payload.access_token = token;
@@ -438,20 +435,35 @@ export function createApp({
   app.get(
     `${api}/auth/me`,
     asyncHandler(async (req, res) => {
-      const actor = await authenticateRequest(req, getDb(), settingsProvider());
-      res.json({ subject_type: actor.type, subject_id: String(actor.id) });
+      const settings = settingsProvider();
+      const actor = await authenticateRequest(req, getDb(), settings);
+      res.set('Cache-Control', 'no-store');
+      const payload = { subject_type: actor.type, subject_id: String(actor.id) };
+      if (req.cookies?.meditech_session) {
+        let csrf = String(req.cookies?.meditech_csrf || '');
+        if (!csrf) {
+          csrf = randomToken(24);
+          res.cookie('meditech_csrf', csrf, cookieOptions(settings, { httpOnly: false }));
+        }
+        payload.csrf_token = csrf;
+      }
+      res.json(payload);
     }),
   );
 
   app.post(
     `${api}/auth/logout`,
     asyncHandler(async (req, res) => {
-      const actor = await authenticateRequest(req, getDb(), settingsProvider());
+      const settings = settingsProvider();
+      const actor = await authenticateRequest(req, getDb(), settings);
       requireCsrf(req);
       await withTransaction(getDb(), async (client) => {
         await client.query('UPDATE sessions SET revoked_at = now() WHERE id = $1', [actor.session.id]);
         await recordAudit(client, { actorType: actor.type, actorId: actor.id, action: 'auth.logout' });
       });
+      const sameSite = settings.cookieSecure ? 'none' : 'lax';
+      res.clearCookie('meditech_session', { httpOnly: true, secure: settings.cookieSecure, sameSite, path: '/' });
+      res.clearCookie('meditech_csrf', { httpOnly: false, secure: settings.cookieSecure, sameSite, path: '/' });
       res.json({ status: 'logged_out' });
     }),
   );

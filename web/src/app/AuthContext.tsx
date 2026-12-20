@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { apiRequest, configureApiAuth, jsonBody } from '../api/client';
+import { apiRequest, configureApiAuth, jsonBody, setCsrfToken } from '../api/client';
 import { apiRoutes } from '../api/routes';
 
 export type UserSession = {
@@ -11,6 +11,7 @@ export type UserSession = {
   organizationType?: string;
   permissions: string[];
   token?: string;
+  csrfToken?: string;
   demo: boolean;
 };
 
@@ -36,7 +37,7 @@ function loadSessionMetadata(): UserSession | null {
     const value = JSON.parse(stored) as UserSession;
     if (!value || !['organization','admin'].includes(value.role)) return null;
     configureApiAuth({ mode: value.demo ? 'demo' : value.role });
-    return { ...value, token: undefined };
+    return { ...value, token: undefined, csrfToken: undefined };
   } catch { return null; }
 }
 
@@ -50,18 +51,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [queryClient]);
   useEffect(() => {
     if (!session || session.demo) return;
-    apiRequest<{ subject_type?: string; subject_id?: string }>(apiRoutes.auth.me)
+    apiRequest<{ subject_type?: string; subject_id?: string; csrf_token?: string }>(apiRoutes.auth.me)
       .then((me) => {
+        if (me.csrf_token) setCsrfToken(me.csrf_token);
         if (me.subject_id && me.subject_id !== session.subjectId) {
-          setSession({ ...session, subjectId: String(me.subject_id) });
+          setSession({ ...session, subjectId: String(me.subject_id), csrfToken: me.csrf_token ?? session.csrfToken });
         }
       })
       .catch(() => { /* 401 dispatches meditech:unauthorized; network errors update connectivity state. */ });
   }, []);
   const setSession = (next: UserSession | null) => {
     setSessionState(next);
-    configureApiAuth(next ? { mode: next.demo ? 'demo' : next.role, token: next.token } : null);
-    if (next) { const { token: _token, ...metadata } = next; sessionStorage.setItem('meditech_session_metadata', JSON.stringify(metadata)); }
+    configureApiAuth(next ? { mode: next.demo ? 'demo' : next.role, token: next.token, csrfToken: next.csrfToken } : null);
+    if (next) { const { token: _token, csrfToken: _csrfToken, ...metadata } = next; sessionStorage.setItem('meditech_session_metadata', JSON.stringify(metadata)); }
     else sessionStorage.removeItem('meditech_session_metadata');
   };
   const signIn = async (role: 'organization' | 'admin', username: string, password: string, organizationType?: string, _rememberMe = false) => {
@@ -69,6 +71,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const response = responseRecord(await apiRequest<unknown>(endpoint, { method: 'POST', body: jsonBody({ username: username.trim(), password }) }));
     const nested = responseRecord(response.user ?? response.organization ?? response.data);
     const token = String(response.access_token ?? response.token ?? '') || undefined;
+    const csrfToken = String(response.csrf_token ?? '') || undefined;
     const subjectId = String(response.subject_id ?? nested.id ?? '') || undefined;
     const label = String(response.label ?? nested.name ?? response.name ?? nested.display_name ?? username);
     const permissionValue = response.permissions ?? nested.permissions;
@@ -80,6 +83,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           ? ['read', 'write']
           : [];
     clearDemoPreviewStorage();
+    setCsrfToken(csrfToken ?? null);
     setSession({
       role,
       subjectId,
@@ -88,6 +92,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       organizationType: organizationType ?? String(response.organization_type ?? nested.type ?? ''),
       permissions,
       token,
+      csrfToken,
       demo: false,
     });
   };
