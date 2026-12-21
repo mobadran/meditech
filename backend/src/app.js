@@ -827,7 +827,7 @@ export function createApp({
       const actor = await authenticateRequest(req, getDb(), settingsProvider());
       assertRole(actor, 'patient');
       const { rows } = await getDb().query(
-        `SELECT p.id, p.full_name, p.phone, p.email, p.address, pa.claimed_at
+        `SELECT p.id, p.national_id, p.full_name, p.phone, p.email, p.address, pa.claimed_at
          FROM patients p
          LEFT JOIN patient_accounts pa ON pa.patient_id = p.id
          WHERE p.id = $1
@@ -840,6 +840,7 @@ export function createApp({
       }
       res.json({
         id: row.id,
+        national_id: row.national_id,
         full_name: row.full_name,
         phone: row.phone,
         email: row.email,

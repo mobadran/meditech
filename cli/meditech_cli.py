@@ -21,7 +21,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-DEFAULT_API_URL = os.environ.get("MEDITECH_API_URL", "http://127.0.0.1:8000/api/v1")
+DEFAULT_API_URL = os.environ.get("MEDITECH_API_URL", "https://meditech-xnsy.onrender.com/api/v1")
 
 
 # ---------------------------------------------------------------------------
@@ -159,7 +159,6 @@ def browse_organizations(session):
         print(f"\nFound {len(data)} organization(s):\n")
         for index, org in enumerate(data, start=1):
             print(f"{index}. {org.get('name')}  [{org.get('type')}]")
-            print(f"   ID: {org.get('id')}")
     pause()
 
 
@@ -236,7 +235,7 @@ def view_profile(session):
         pause()
         return
 
-    print("Patient ID     :", data.get("id"))
+    print("National ID    :", data.get("national_id") or "(not set)")
     print("Full Name      :", data.get("full_name") or "(not set)")
     print("Phone          :", data.get("phone") or "(not set)")
     print("Email          :", data.get("email") or "(not set)")
@@ -435,12 +434,41 @@ def manage_access_menu(session):
                 for index, item in enumerate(rows, start=1):
                     print(
                         f"{index}. {item.get('organization_name')} | "
-                        f"Status: {item.get('status')} | ID: {item.get('id')}"
+                        f"Status: {item.get('status')}"
                     )
             pause()
 
         elif choice == "2":
-            request_id = prompt_non_empty("Enter Request ID: ")
+            ok, _status, rows = api_call(session, "GET", "/patients/me/access-requests")
+            if not ok:
+                print("Error:", rows)
+                pause()
+                continue
+            pending = [item for item in rows if item.get("status") == "pending"]
+            if len(pending) == 0:
+                print("\nNo pending access requests found.")
+                pause()
+                continue
+            print()
+            for index, item in enumerate(pending, start=1):
+                print(
+                    f"{index}. {item.get('organization_name')} | "
+                    f"Status: {item.get('status')}"
+                )
+            selection = input("\nChoose a request number (or press Enter to cancel): ").strip()
+            if selection == "":
+                continue
+            try:
+                idx = int(selection) - 1
+                if idx < 0 or idx >= len(pending):
+                    print("Invalid request number.")
+                    pause()
+                    continue
+                request_id = pending[idx].get("id", "")
+            except ValueError:
+                print("Please enter a valid number.")
+                pause()
+                continue
             decision = prompt_non_empty("Decision (approve / reject): ").lower()
             body = {"decision": decision}
             if decision == "approve":
@@ -472,11 +500,37 @@ def manage_access_menu(session):
                         f"{index}. {item.get('organization_name')} | "
                         f"Level: {item.get('level')} | {state}"
                     )
-                    print(f"   Org ID: {item.get('organization_id')}")
             pause()
 
         elif choice == "4":
-            org_id = prompt_non_empty("Enter Organization ID: ")
+            search = input("Search organization by name (press Enter to list all): ").strip()
+            query = urllib.parse.urlencode({"q": search, "limit": 50})
+            ok, _status, orgs = api_call(session, "GET", "/organizations?" + query)
+            if not ok:
+                print("Error:", orgs)
+                pause()
+                continue
+            if len(orgs) == 0:
+                print("\nNo active organizations found.")
+                pause()
+                continue
+            print()
+            for index, org in enumerate(orgs, start=1):
+                print(f"{index}. {org.get('name')}  [{org.get('type')}]")
+            selection = input("\nChoose an organization number (or press Enter to cancel): ").strip()
+            if selection == "":
+                continue
+            try:
+                idx = int(selection) - 1
+                if idx < 0 or idx >= len(orgs):
+                    print("Invalid organization number.")
+                    pause()
+                    continue
+                org_id = orgs[idx].get("id", "")
+            except ValueError:
+                print("Please enter a valid number.")
+                pause()
+                continue
             level = prompt_non_empty("Permission level (read / write): ").lower()
             ok, _status, data = api_call(
                 session,
@@ -491,7 +545,36 @@ def manage_access_menu(session):
             pause()
 
         elif choice == "5":
-            org_id = prompt_non_empty("Enter Organization ID to revoke: ")
+            ok, _status, rows = api_call(session, "GET", "/patients/me/organizations")
+            if not ok:
+                print("Error:", rows)
+                pause()
+                continue
+            active_orgs = [item for item in rows if not item.get("revoked_at")]
+            if len(active_orgs) == 0:
+                print("\nNo active organization permissions to revoke.")
+                pause()
+                continue
+            print()
+            for index, item in enumerate(active_orgs, start=1):
+                print(
+                    f"{index}. {item.get('organization_name')} | "
+                    f"Level: {item.get('level')}"
+                )
+            selection = input("\nChoose an organization number to revoke (or press Enter to cancel): ").strip()
+            if selection == "":
+                continue
+            try:
+                idx = int(selection) - 1
+                if idx < 0 or idx >= len(active_orgs):
+                    print("Invalid organization number.")
+                    pause()
+                    continue
+                org_id = active_orgs[idx].get("organization_id", "")
+            except ValueError:
+                print("Please enter a valid number.")
+                pause()
+                continue
             ok, _status, data = api_call(session, "DELETE", "/patients/me/organizations/" + org_id)
             if ok:
                 print("\nAccess revoked successfully.")
